@@ -51,6 +51,7 @@ Default chat backend. Same fail-closed HTTP rules as harness chat: `127.0.0.1:11
 - `LSUIElement`: menu extra, no Dock. No Accessibility / Mic / Camera entitlements.
 - `NSAllowsLocalNetworking` only. Not `NSAllowsArbitraryLoads`.
 - Text input uses the AppKit field editor (in-process). No CGEvent tap.
+- The chat shortcut is one Carbon hot key registered with `RegisterEventHotKey`. macOS delivers only that key combination, so Avatar does no keystroke monitoring and needs no Accessibility permission. Off registers nothing.
 - The general pasteboard is written only by **Copy Reply** (current-host-only) and never read.
 - Ad-hoc signature. Hardened Runtime / App Sandbox wait for notarize.
 

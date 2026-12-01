@@ -420,3 +420,39 @@ fn follow_up_memory_stays_in_process_and_only_reaches_direct_ollama() {
     assert!(m.len() <= cg_agent::memory::MAX_EXCHANGES);
     assert!(total <= cg_agent::memory::MAX_CHARS);
 }
+
+#[test]
+fn global_hotkey_is_one_carbon_registration_without_accessibility() {
+    let app = include_str!("../src/app.rs");
+    let prod = app.split("#[cfg(test)]").next().expect("prod");
+    // One handler and one hot key, each declared once and called once.
+    for call in ["RegisterEventHotKey(", "InstallEventHandler("] {
+        let declared = prod.matches(&format!("fn {call}")).count();
+        let called = prod.matches(call).count() - declared;
+        assert_eq!((declared, called), (1, 1), "{call}");
+    }
+    // Carbon delivers only that combination. Nothing watches other
+    // keystrokes or asks for Accessibility.
+    for monitor in [
+        "CGEventTap",
+        "addGlobalMonitorForEvents",
+        "addLocalMonitorForEvents",
+        "AXIsProcessTrusted",
+        "NSAccessibilityUsageDescription",
+    ] {
+        assert!(!prod.contains(monitor), "app.rs monitors input: {monitor}");
+    }
+    let plist = include_str!("../resources/Info.plist");
+    for permission in ["NSAppleEventsUsageDescription", "Accessibility"] {
+        assert!(!plist.contains(permission), "Info.plist asks: {permission}");
+    }
+    // Every preset is Space plus a modifier, so it never swallows typing;
+    // Off registers nothing.
+    use cg_agent::settings::Hotkey;
+    assert_eq!(Hotkey::Off.carbon(), None);
+    for hotkey in Hotkey::ALL.into_iter().filter(|h| *h != Hotkey::Off) {
+        let (key_code, modifiers) = hotkey.carbon().expect("registered");
+        assert_eq!(key_code, 0x31, "{hotkey:?} is not Space");
+        assert_ne!(modifiers, 0, "{hotkey:?} has no modifier");
+    }
+}

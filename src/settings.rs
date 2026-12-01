@@ -39,6 +39,54 @@ impl OutputStyle {
     }
 }
 
+/// The system-wide shortcut that opens the chat from any app. Presets only:
+/// each one is Space with at least one modifier, so it never swallows typing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum Hotkey {
+    Off,
+    #[default]
+    ShiftCmdSpace,
+    CtrlOptCmdSpace,
+    OptSpace,
+}
+
+// Carbon's virtual key code and modifier masks (HIToolbox/Events.h).
+const KVK_SPACE: u32 = 0x31;
+const CMD_KEY: u32 = 1 << 8;
+const SHIFT_KEY: u32 = 1 << 9;
+const OPTION_KEY: u32 = 1 << 11;
+const CONTROL_KEY: u32 = 1 << 12;
+
+impl Hotkey {
+    pub const ALL: [Self; 4] = [
+        Self::Off,
+        Self::ShiftCmdSpace,
+        Self::CtrlOptCmdSpace,
+        Self::OptSpace,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::ShiftCmdSpace => "⇧⌘Space",
+            Self::CtrlOptCmdSpace => "⌃⌥⌘Space",
+            Self::OptSpace => "⌥Space",
+        }
+    }
+
+    /// The (virtual key code, modifier mask) pair `RegisterEventHotKey`
+    /// takes, or `None` when the shortcut is off.
+    pub fn carbon(self) -> Option<(u32, u32)> {
+        let modifiers = match self {
+            Self::Off => return None,
+            Self::ShiftCmdSpace => SHIFT_KEY | CMD_KEY,
+            Self::CtrlOptCmdSpace => CONTROL_KEY | OPTION_KEY | CMD_KEY,
+            Self::OptSpace => OPTION_KEY,
+        };
+        Some((KVK_SPACE, modifiers))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -47,6 +95,7 @@ pub struct Settings {
     pub reduce_motion: bool,
     pub all_spaces: bool,
     pub keep_above: bool,
+    pub hotkey: Hotkey,
 }
 
 impl Default for Settings {
@@ -57,6 +106,7 @@ impl Default for Settings {
             reduce_motion: false,
             all_spaces: true,
             keep_above: true,
+            hotkey: Hotkey::default(),
         }
     }
 }
@@ -89,6 +139,7 @@ mod tests {
             reduce_motion: true,
             all_spaces: false,
             keep_above: false,
+            hotkey: Hotkey::OptSpace,
         };
         assert_eq!(
             Settings::from_json(&serde_json::to_string(&settings).unwrap()),
@@ -98,10 +149,38 @@ mod tests {
             "not json",
             r#"{"output_style":"Unknown"}"#,
             r#"{"output_style":"Custom"}"#,
+            r#"{"hotkey":"CmdSpace"}"#,
         ] {
             assert_eq!(Settings::from_json(invalid), Settings::default());
         }
         assert!(Settings::from_json(r#"{"reduce_motion":true}"#).reduce_motion);
+    }
+
+    #[test]
+    fn hotkey_presets_are_space_with_carbon_modifiers() {
+        // kVK_Space is 0x31; cmdKey 256, shiftKey 512, optionKey 2048 and
+        // controlKey 4096 (HIToolbox/Events.h).
+        let table = [
+            (Hotkey::Off, "Off", None),
+            (Hotkey::ShiftCmdSpace, "⇧⌘Space", Some((49, 512 + 256))),
+            (
+                Hotkey::CtrlOptCmdSpace,
+                "⌃⌥⌘Space",
+                Some((49, 4096 + 2048 + 256)),
+            ),
+            (Hotkey::OptSpace, "⌥Space", Some((49, 2048))),
+        ];
+        assert_eq!(table.map(|(hotkey, ..)| hotkey), Hotkey::ALL);
+        for (hotkey, label, carbon) in table {
+            assert_eq!((hotkey.label(), hotkey.carbon()), (label, carbon));
+        }
+        // Preferences saved before the shortcut existed keep their choices
+        // and get ⇧⌘Space.
+        let saved = Settings::from_json(r#"{"reduce_motion":true,"keep_above":false}"#);
+        assert_eq!(
+            (saved.hotkey, saved.reduce_motion, saved.keep_above),
+            (Hotkey::ShiftCmdSpace, true, false)
+        );
     }
 
     #[test]

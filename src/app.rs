@@ -2,7 +2,9 @@
 
 #![allow(non_snake_case)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::ffi::{c_ulong, c_void};
+use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -38,7 +40,7 @@ use crate::mood::{self, Health, Mood};
 use crate::ollama::{self, Ollama, OllamaError};
 use crate::origin::LoopbackOrigin;
 use crate::recall::Recall;
-use crate::settings::{OutputStyle, Settings};
+use crate::settings::{Hotkey, OutputStyle, Settings};
 use crate::theme;
 use crate::turn::Turns;
 use crate::validate;
@@ -53,6 +55,62 @@ const DEFAULT_BACKEND: u8 = BACKEND_OLLAMA;
 const POLL_EVERY: Duration = Duration::from_secs(5);
 /// How often the mood is re-derived from the last check plus chat state.
 const MOOD_EVERY: Duration = Duration::from_millis(250);
+
+// Carbon's global hot key API (HIToolbox/CarbonEvents.h). macOS delivers only
+// the one registered combination to this app, so it needs no Accessibility
+// permission: Avatar never sees any other keystroke.
+#[repr(C)]
+struct EventTypeSpec {
+    event_class: u32,
+    event_kind: u32,
+}
+
+#[repr(C)]
+struct EventHotKeyID {
+    signature: u32,
+    id: u32,
+}
+
+/// `EventHandlerUPP`: (EventHandlerCallRef, EventRef, user data) -> OSStatus.
+type EventHandler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn GetApplicationEventTarget() -> *mut c_void;
+    fn InstallEventHandler(
+        target: *mut c_void,
+        handler: EventHandler,
+        type_count: c_ulong,
+        types: *const EventTypeSpec,
+        user_data: *mut c_void,
+        out_handler: *mut *mut c_void,
+    ) -> i32;
+    fn RegisterEventHotKey(
+        key_code: u32,
+        modifiers: u32,
+        id: EventHotKeyID,
+        target: *mut c_void,
+        options: u32,
+        out_hot_key: *mut *mut c_void,
+    ) -> i32;
+    fn UnregisterEventHotKey(hot_key: *mut c_void) -> i32;
+}
+
+const K_EVENT_CLASS_KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
+const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+/// Fails the registration when another app already holds the combination, so
+/// Settings can say so, instead of both apps reacting to one press.
+const K_EVENT_HOT_KEY_EXCLUSIVE: u32 = 1;
+
+/// Carbon calls this on the main run loop when the hot key is pressed.
+extern "C" fn hotkey_pressed(_call: *mut c_void, _event: *mut c_void, _data: *mut c_void) -> i32 {
+    if let Some(mtm) = MainThreadMarker::new() {
+        if let Some(delegate) = NSApplication::sharedApplication(mtm).delegate() {
+            let () = unsafe { msg_send![&*delegate, toggleTalk: None::<&AnyObject>] };
+        }
+    }
+    0 // noErr
+}
 
 struct Shared {
     mood: Mutex<Mood>,
@@ -131,6 +189,8 @@ struct SettingsWindow {
     reduce_motion: Retained<NSButton>,
     all_spaces: Retained<NSButton>,
     keep_above: Retained<NSButton>,
+    hotkey: Retained<NSPopUpButton>,
+    hotkey_status: Retained<NSTextField>,
     error: Retained<NSTextField>,
 }
 
@@ -309,6 +369,10 @@ struct DelegateIvars {
     style_items: RefCell<Vec<Retained<NSMenuItem>>>,
     settings_window: RefCell<Option<SettingsWindow>>,
     settings: RefCell<Settings>,
+    /// The registered global hot key (an `EventHotKeyRef`); null when none.
+    hotkey: Cell<*mut c_void>,
+    /// What Carbon answered the last registration; 0 (noErr) when it took.
+    hotkey_status: Cell<i32>,
     walk: RefCell<Walk>,
     reply_presentation: RefCell<ReplyPresentation>,
     /// Messages sent this run, for Up and Down in the chat field.
@@ -399,6 +463,18 @@ define_class!(
         #[unsafe(method(talk:))]
         fn talk_action(&self, _sender: Option<&AnyObject>) {
             self.open_talk();
+        }
+
+        // The global hot key: opens the chat from any app, and closes it
+        // when it is already open in front.
+        #[unsafe(method(toggleTalk:))]
+        fn toggle_talk_action(&self, _sender: Option<&AnyObject>) {
+            let open = self.ivars().walk.borrow().bubble_on;
+            if open && NSApplication::sharedApplication(self.mtm()).isActive() {
+                self.close_talk();
+            } else {
+                self.open_talk();
+            }
         }
 
         #[unsafe(method(copyReply:))]
@@ -686,6 +762,8 @@ impl Delegate {
                     .map(|value| Settings::from_json(&value.to_string()))
                     .unwrap_or_default(),
             ),
+            hotkey: Cell::new(ptr::null_mut()),
+            hotkey_status: Cell::new(0),
             walk: RefCell::new(Walk {
                 x: 24.0,
                 dir: 1.0,
@@ -1193,6 +1271,22 @@ impl Delegate {
         self.apply_settings();
         panel.orderFront(None);
 
+        let pressed = EventTypeSpec {
+            event_class: K_EVENT_CLASS_KEYBOARD,
+            event_kind: K_EVENT_HOT_KEY_PRESSED,
+        };
+        unsafe {
+            InstallEventHandler(
+                GetApplicationEventTarget(),
+                hotkey_pressed,
+                1,
+                &pressed,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+        }
+        self.apply_hotkey();
+
         unsafe {
             let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
                 active.motion.tick_interval,
@@ -1270,6 +1364,50 @@ impl Delegate {
         }
     }
 
+    /// Swaps the registered global hot key for the saved one. Runs at launch
+    /// and after Settings saves.
+    fn apply_hotkey(&self) {
+        let ivars = self.ivars();
+        let previous = ivars.hotkey.replace(ptr::null_mut());
+        if !previous.is_null() {
+            unsafe { UnregisterEventHotKey(previous) };
+        }
+        let mut status = 0;
+        if let Some((key_code, modifiers)) = ivars.settings.borrow().hotkey.carbon() {
+            let id = EventHotKeyID {
+                signature: u32::from_be_bytes(*b"CGav"),
+                id: 1,
+            };
+            let mut hotkey = ptr::null_mut();
+            status = unsafe {
+                RegisterEventHotKey(
+                    key_code,
+                    modifiers,
+                    id,
+                    GetApplicationEventTarget(),
+                    K_EVENT_HOT_KEY_EXCLUSIVE,
+                    &mut hotkey,
+                )
+            };
+            if status == 0 {
+                ivars.hotkey.set(hotkey);
+            }
+        }
+        ivars.hotkey_status.set(status);
+    }
+
+    /// What Settings shows under the shortcut: empty unless the saved one
+    /// could not be registered.
+    fn hotkey_notice(&self) -> String {
+        if self.ivars().hotkey_status.get() == 0 {
+            return String::new();
+        }
+        format!(
+            "{} is taken by another app. Pick another shortcut.",
+            self.ivars().settings.borrow().hotkey.label()
+        )
+    }
+
     fn select_style(&self, index: isize) {
         let Some(style) = usize::try_from(index)
             .ok()
@@ -1300,7 +1438,7 @@ impl Delegate {
             let window = unsafe {
                 NSWindow::initWithContentRect_styleMask_backing_defer(
                     NSWindow::alloc(mtm),
-                    NSRect::new(NSPoint::ZERO, NSSize::new(560.0, 510.0)),
+                    NSRect::new(NSPoint::ZERO, NSSize::new(560.0, 574.0)),
                     NSWindowStyleMask::Titled
                         | NSWindowStyleMask::Closable
                         | NSWindowStyleMask::Miniaturizable,
@@ -1323,7 +1461,7 @@ impl Delegate {
                 view.addSubview(&label);
                 label
             };
-            label("General", 474.0, 22.0).setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
+            label("General", 538.0, 22.0).setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
             let checkbox = |title: &str, y: f64| {
                 let button = unsafe {
                     NSButton::checkboxWithTitle_target_action(
@@ -1337,9 +1475,30 @@ impl Delegate {
                 view.addSubview(&button);
                 button
             };
-            let reduce_motion = checkbox("Reduce motion (also follows macOS Reduce Motion)", 440.0);
-            let all_spaces = checkbox("Show avatar on all Spaces", 408.0);
-            let keep_above = checkbox("Keep avatar above other windows", 376.0);
+            let reduce_motion = checkbox("Reduce motion (also follows macOS Reduce Motion)", 504.0);
+            let all_spaces = checkbox("Show avatar on all Spaces", 472.0);
+            let keep_above = checkbox("Keep avatar above other windows", 440.0);
+            let hotkey_label =
+                NSTextField::labelWithString(ns_string!("Open chat from anywhere"), mtm);
+            hotkey_label.setFrame(NSRect::new(
+                NSPoint::new(24.0, 412.0),
+                NSSize::new(180.0, 17.0),
+            ));
+            view.addSubview(&hotkey_label);
+            let hotkey = NSPopUpButton::initWithFrame_pullsDown(
+                NSPopUpButton::alloc(mtm),
+                NSRect::new(NSPoint::new(208.0, 406.0), NSSize::new(160.0, 28.0)),
+                false,
+            );
+            for choice in Hotkey::ALL {
+                hotkey.addItemWithTitle(&NSString::from_str(choice.label()));
+            }
+            hotkey.setAccessibilityLabel(Some(ns_string!("Open chat from anywhere")));
+            view.addSubview(&hotkey);
+            let hotkey_status = label("", 380.0, 20.0);
+            hotkey_status.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+            hotkey_status.setTextColor(Some(&NSColor::systemRedColor()));
+            hotkey_status.setAccessibilityLabel(Some(ns_string!("Shortcut status")));
             label("Direct Ollama", 330.0, 22.0).setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
             let style = self.style_popup(
                 NSRect::new(NSPoint::new(24.0, 292.0), NSSize::new(220.0, 28.0)),
@@ -1402,6 +1561,8 @@ impl Delegate {
                 reduce_motion,
                 all_spaces,
                 keep_above,
+                hotkey,
+                hotkey_status,
                 error,
             });
         }
@@ -1431,6 +1592,14 @@ impl Delegate {
                     NSControlStateValueOff
                 });
             }
+            let hotkey = Hotkey::ALL
+                .iter()
+                .position(|hotkey| *hotkey == settings.hotkey)
+                .unwrap();
+            controls.hotkey.selectItemAtIndex(hotkey as isize);
+            controls
+                .hotkey_status
+                .setStringValue(&NSString::from_str(&self.hotkey_notice()));
             controls.error.setStringValue(ns_string!(""));
             let _ = controls.window.makeFirstResponder(Some(&controls.style));
         }
@@ -1449,6 +1618,7 @@ impl Delegate {
             reduce_motion: controls.reduce_motion.state() == NSControlStateValueOn,
             all_spaces: controls.all_spaces.state() == NSControlStateValueOn,
             keep_above: controls.keep_above.state() == NSControlStateValueOn,
+            hotkey: Hotkey::ALL[controls.hotkey.indexOfSelectedItem() as usize],
         };
         if let Err(error) = settings.validate() {
             controls
@@ -1458,7 +1628,16 @@ impl Delegate {
         }
         *self.ivars().settings.borrow_mut() = settings;
         self.persist_settings();
-        controls.window.orderOut(None);
+        self.apply_hotkey();
+        // Everything else is saved; a taken shortcut keeps the window open
+        // so another can be picked.
+        let notice = self.hotkey_notice();
+        controls
+            .hotkey_status
+            .setStringValue(&NSString::from_str(&notice));
+        if notice.is_empty() {
+            controls.window.orderOut(None);
+        }
         self.on_tick();
     }
 
