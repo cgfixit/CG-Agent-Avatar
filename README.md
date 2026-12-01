@@ -13,6 +13,10 @@ resting, thinking, talking, or needs attention.
   Ollama and from Harness alike, instead of after a long `…thinking`.
 - **Stop when you've read enough.** **Stop** (or **⌘.**) ends a reply that's
   going the wrong way; what arrived stays on screen.
+- **Ask a follow-up.** Direct Ollama remembers the last few exchanges of the
+  chat, so "and what about Go?" or "shorter, please" builds on the answer you
+  just got. The panel shows how many go along (`Direct Ollama · 2 earlier`);
+  **New Chat** (⌘N) starts over. Kept in memory only, never on disk.
 - **Never retype a question.** If a reply doesn't arrive (a timeout, a broken
   stream, a busy backend, a login prompt, a backend switch), your message goes
   back in the field. Press Return to try again.
@@ -84,7 +88,7 @@ needed for the answer.
 
 | Backend | What you need | What Avatar does |
 |---|---|---|
-| **Direct Ollama** (default) | Ollama listening on `http://127.0.0.1:11434` with the exact model tag `qwen3.8:27b-mlx` pulled. Ollama has its own [macOS requirements](https://docs.ollama.com/macos), including macOS 14 or newer. | Sends the bundled [Soul prompt](resources/direct-ollama-system.md), your selected output style, and current message; asks for a direct answer without a hidden reasoning pass, and shows the reply as it is written (up to 4,096 tokens, about 16,000 characters). It never installs models or sends previous turns. |
+| **Direct Ollama** (default) | Ollama listening on `http://127.0.0.1:11434` with the exact model tag `qwen3.8:27b-mlx` pulled. Ollama has its own [macOS requirements](https://docs.ollama.com/macos), including macOS 14 or newer. | Sends the bundled [Soul prompt](resources/direct-ollama-system.md), your selected output style, and current message, after up to six earlier exchanges of the current chat ([follow-ups](#follow-ups)); asks for a direct answer without a hidden reasoning pass, and shows the reply as it is written (up to 4,096 tokens, about 16,000 characters). It never installs models. |
 | **Harness** | The CG-Agent-Harness desktop app installed, or a headless `cgagentharness serve`. | Choose **Harness (127.0.0.1:8790)** from the menu. Avatar opens the installed desktop app, finds its listener, and reuses or creates a session titled `CG-Agent`. Harness manages its own model and conversation. |
 
 A responding Ollama does not guarantee the fixed model tag is available; the
@@ -149,6 +153,23 @@ rate-limited backend, Ollama asleep or missing its model, a Harness login or
 setup step, and switching backends mid-reply. Anything you typed while waiting
 takes priority: the field is never overwritten, and the old message is dropped
 instead. The message stays in memory only and is never resent without you.
+
+### Follow-ups
+
+With Direct Ollama, each finished exchange (your message and the model's
+answer) is remembered, and your next message carries the earlier ones, so you
+can ask a follow-up without restating the question. The panel label counts them
+(`Direct Ollama · 3 earlier`; hover for details). Memory is bounded: the six
+most recent exchanges, each side clipped to 4,000 characters, 16,000 in all;
+older ones drop off first. Only what you typed and what the model wrote is kept.
+Web results are sent once, with the message that asked for them, and the
+`[via web …]` note and offer line are never sent back. A reply you stopped, or
+one that failed, is not remembered.
+
+**New Chat** (⌘N, or in the menu-bar menu) forgets the conversation; a reply
+still arriving is shown but not remembered. Switching backends and quitting
+forget it too. Nothing is written to disk or preferences. Harness keeps its own
+server-side session, so this applies to Direct Ollama only.
 
 ![Expanded native reply pane with a separate reply toolbar](docs/screenshots/expanded-reply.jpg)
 

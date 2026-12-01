@@ -32,6 +32,7 @@ use crate::display;
 use crate::draft::Unanswered;
 use crate::harness_setup::{self, BackendDetail, Guide, Phase};
 use crate::home;
+use crate::memory::Memory;
 use crate::mood::{self, Health, Mood};
 use crate::ollama::{self, Ollama, OllamaError};
 use crate::origin::LoopbackOrigin;
@@ -65,6 +66,9 @@ struct Shared {
     unanswered: Unanswered,
     /// Numbers chat turns so **Stop** reaches only the reply in flight.
     turns: Turns,
+    /// Direct Ollama's earlier exchanges, sent with each follow-up. Memory
+    /// only; **New Chat** and a backend switch forget it.
+    memory: Mutex<Memory>,
     pending_login: Mutex<Option<(u64, String, String)>>,
     pending_password_change: Mutex<Option<(u64, String, String)>>,
     in_flight: AtomicBool,
@@ -94,6 +98,7 @@ impl Shared {
             pending: Mutex::new(None),
             unanswered: Unanswered::default(),
             turns: Turns::default(),
+            memory: Mutex::new(Memory::default()),
             pending_login: Mutex::new(None),
             pending_password_change: Mutex::new(None),
             in_flight: AtomicBool::new(false),
@@ -323,6 +328,7 @@ define_class!(
             match item.action() {
                 Some(action) if action == sel!(copyReply:) => self.copyable_reply().is_some(),
                 Some(action) if action == sel!(stopReply:) => self.stoppable(),
+                Some(action) if action == sel!(newChat:) => self.has_memory(),
                 _ => true,
             }
         }
@@ -356,6 +362,11 @@ define_class!(
         #[unsafe(method(stopReply:))]
         fn stop_reply_action(&self, _sender: Option<&AnyObject>) {
             self.stop_reply();
+        }
+
+        #[unsafe(method(newChat:))]
+        fn new_chat_action(&self, _sender: Option<&AnyObject>) {
+            self.new_chat();
         }
 
         #[unsafe(method(useHarness:))]
@@ -732,6 +743,37 @@ impl Delegate {
         self.on_tick();
     }
 
+    /// **New Chat**, for both the status menu and the app menu (⌘N).
+    fn new_chat_item(mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+        let item = Self::menu_item(mtm, ns_string!("New Chat"), sel!(newChat:));
+        item.setKeyEquivalent(ns_string!("n"));
+        item.setToolTip(Some(ns_string!(
+            "Forget the earlier messages Direct Ollama sends with each follow-up"
+        )));
+        item
+    }
+
+    /// Direct Ollama is selected and has earlier exchanges to forget.
+    fn has_memory(&self) -> bool {
+        let shared = &self.ivars().shared;
+        shared.backend.load(Ordering::SeqCst) == BACKEND_OLLAMA
+            && !shared.memory.lock().unwrap().is_empty()
+    }
+
+    /// Forgets the conversation. A reply already on its way still shows, but
+    /// is not remembered; otherwise the bubble confirms the fresh start.
+    fn new_chat(&self) {
+        let shared = &self.ivars().shared;
+        shared.memory.lock().unwrap().forget();
+        let busy =
+            shared.pending.lock().unwrap().is_some() || shared.in_flight.load(Ordering::SeqCst);
+        if !busy {
+            *shared.last_reply.lock().unwrap() = display::NEW_CHAT.into();
+            self.ivars().walk.borrow_mut().reply_expanded = false;
+        }
+        self.open_talk();
+    }
+
     fn setup(&self) {
         let active = theme::active();
         let theme::Metrics {
@@ -761,6 +803,7 @@ impl Delegate {
         let talk = Self::menu_item(mtm, ns_string!("Talk"), sel!(talk:));
         let copy_reply = Self::copy_reply_item(mtm);
         let stop_reply = Self::stop_reply_item(mtm);
+        let new_chat = Self::new_chat_item(mtm);
         let harness = Self::menu_item(
             mtm,
             ns_string!("Harness (127.0.0.1:8790)"),
@@ -784,6 +827,7 @@ impl Delegate {
             talk.setTarget(Some(self.as_ref()));
             copy_reply.setTarget(Some(self.as_ref()));
             stop_reply.setTarget(Some(self.as_ref()));
+            new_chat.setTarget(Some(self.as_ref()));
             harness.setTarget(Some(self.as_ref()));
             ollama.setTarget(Some(self.as_ref()));
             login.setTarget(Some(self.as_ref()));
@@ -795,6 +839,7 @@ impl Delegate {
         menu.addItem(&talk);
         menu.addItem(&copy_reply);
         menu.addItem(&stop_reply);
+        menu.addItem(&new_chat);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&harness);
         menu.addItem(&ollama);
@@ -834,6 +879,7 @@ impl Delegate {
             (
                 "CG Agent",
                 vec![
+                    ("New Chat", sel!(newChat:), "n"),
                     ("Settings…", sel!(openSettings:), ","),
                     ("Quit CG Agent", sel!(quit:), "q"),
                 ],
@@ -1372,6 +1418,8 @@ impl Delegate {
         let harness_on = backend == BACKEND_HARNESS;
         shared.guide.lock().unwrap().select(harness_on);
         *shared.harness_detail.lock().unwrap() = None;
+        // Each backend keeps its own conversation; Harness's is server-side.
+        shared.memory.lock().unwrap().forget();
         shared.backend.store(backend, Ordering::SeqCst);
         shared.in_flight.store(false, Ordering::SeqCst);
         shared.streaming.store(false, Ordering::SeqCst);
@@ -1758,8 +1806,9 @@ impl Delegate {
             label.setHidden(!bubble_on);
             let harness = self.ivars().shared.backend.load(Ordering::Relaxed) == BACKEND_HARNESS;
             let detail = self.ivars().shared.harness_detail.lock().unwrap().clone();
+            let remembered = self.ivars().shared.memory.lock().unwrap().len();
             let (label_text, tooltip) =
-                harness_setup::panel_label(harness, detail.as_ref(), in_flight);
+                harness_setup::panel_label(harness, detail.as_ref(), in_flight, remembered);
             if label.stringValue().to_string() != label_text {
                 label.setStringValue(&NSString::from_str(&label_text));
                 label.setToolTip(Some(&NSString::from_str(&tooltip)));
@@ -2290,11 +2339,12 @@ fn spawn_workers(shared: Arc<Shared>) {
                         if backend == BACKEND_OLLAMA {
                             let mut shown = None::<Instant>;
                             let mut partial = String::new();
+                            let (epoch, earlier) = shared.memory.lock().unwrap().recall();
                             let result = ollama
                                 .as_ref()
                                 .ok_or(OllamaError::Unreachable)
                                 .and_then(|o| {
-                                    o.chat_stream(&message, style, &custom_style, &mut |text| {
+                                    o.chat_turn(&message, &earlier, style, &custom_style, &mut |text| {
                                         partial.clear();
                                         partial.push_str(text);
                                         if shared.turns.stop_requested(turn) {
@@ -2315,7 +2365,11 @@ fn spawn_workers(shared: Arc<Shared>) {
                                 shared.streaming.store(false, Ordering::SeqCst);
                                 continue;
                             }
-                            if result.is_err() {
+                            if result.is_ok() {
+                                // `partial` is the model's own words, without
+                                // the notes appended to the reply.
+                                shared.memory.lock().unwrap().remember(epoch, &message, &partial);
+                            } else {
                                 shared.unanswered.hold(message);
                             }
                             match result {
