@@ -8,7 +8,7 @@ tool-specific notes at the end applies to every agent.
 ## What this is
 
 `cg-agent` (CG-Agent-MacOS-Avatar) is a macOS menu-bar "creature" companion written
-in Rust. It targets Apple Silicon and macOS 13+. It is a **loopback-only client** of
+in Rust. It targets Apple Silicon and macOS 14+. It is a **loopback-only client** of
 an already-running [CG-Agent-Harness](https://github.com/cgfixit/CG-Agent-Harness)
 and/or a local Ollama:
 - It never starts Ollama or a bare Harness process; selecting Harness, or choosing
@@ -229,7 +229,7 @@ style checks. Read the relevant one before touching networking, process spawning
 | `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route; follow-up memory stays in process, bounded, forgotten on backend switch, and never reaches Harness; the chat shortcut is one Carbon `RegisterEventHotKey` registration, with no event tap, input monitor, or Accessibility request; closing the chat re-activates only the running app recorded when it opened, and never launches one |
 | `tests/objections.rs` | SSRF baits rejected, CSRF injection shapes, session IDs shaped like paths, oversized bodies, token redaction in `Debug` |
 | `tests/lsof_argv.rs` | argv-only loopback `lsof`; Ollama and privileged ports skipped |
-| `tests/plist_contract.rs` | bundle identity key/value pairs, `LSUIElement` true (no Dock), ATS local networking true, macOS 13+ and Retina declarations |
+| `tests/plist_contract.rs` | bundle identity key/value pairs, `LSUIElement` true (no Dock), ATS local networking true, macOS 14+ and Retina declarations, and a floor that covers the macOS 14 AppKit calls `app.rs` makes |
 | `tests/tls_pin.rs` | the Harness TLS pin with real loopback handshakes (certificates minted at run time with the `rcgen` dev-dependency, `ring` only): the pinned certificate is accepted; a different certificate, or one that doesn't cover loopback, is `CertMismatch`; a plaintext listener is rejected, and `discover::resolve_reachable` never returns `Http` for a home with a pinned certificate |
 | `tests/ci_workflows.rs` | every workflow under `.github/workflows` (discovered, not listed): every `uses` SHA-pinned; permissions `contents: read` except `contents: write` on `bundle.yml`'s `release` job; no `pull_request_target`; checkouts never persist credentials; every job has a timeout; caches written only from `main`; the stable leg really runs stable; pinned cargo-audit; lockfile drift rejected; release toolchain tested on macOS; bundle schedule and dispatch, with a manual `main` run publishing a full Latest release |
 
