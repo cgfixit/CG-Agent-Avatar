@@ -16,6 +16,9 @@ resting, thinking, talking, or needs attention.
 - **Never retype a question.** If a reply doesn't arrive (a timeout, a broken
   stream, a busy backend, a login prompt, a backend switch), your message goes
   back in the field. Press Return to try again.
+- **Bring back an earlier question.** Up and Down in the chat field step
+  through the messages you've sent, as in a shell; Down past the newest returns
+  the draft you were typing. The last 50 stay in memory until you quit.
 - **Room to read.** Padded replies, larger text, and a separate toolbar keep the
   conversation clear. **See More** opens a scrollable plain-text pane.
 - **Take the answer with you.** **Copy Reply** (⇧⌘C) copies the whole reply as

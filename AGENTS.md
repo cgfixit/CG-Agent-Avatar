@@ -164,6 +164,10 @@ layer that can hold it.
 - **`draft.rs`**: `Unanswered`, the in-memory slot that carries an unanswered
   message from the chat worker back to the blank chat field, so Return retries
   it. A draft typed meanwhile always wins; the slot never persists or resends.
+- **`recall.rs`**: `Recall`, the last 50 sent messages, which Up and Down step
+  through in the chat field as in a shell; Down past the newest restores the
+  draft, and an edited message is never replaced. It only fills the field; it
+  never persists, logs, or sends.
 - **`turn.rs`**: `Turns` numbers chat turns so **Stop** reaches only the reply in
   flight; the worker checks it in each stream callback and drops the
   connection (no cancel route).
@@ -214,7 +218,7 @@ style checks. Read the relevant one before touching networking, process spawning
 
 | File | Locks down |
 |---|---|
-| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; Stop only drops the stream, per turn, with no cancel route |
+| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route |
 | `tests/objections.rs` | SSRF baits rejected, CSRF injection shapes, session IDs shaped like paths, oversized bodies, token redaction in `Debug` |
 | `tests/lsof_argv.rs` | argv-only loopback `lsof`; Ollama and privileged ports skipped |
 | `tests/plist_contract.rs` | bundle identity key/value pairs, `LSUIElement` true (no Dock), ATS local networking true, macOS 13+ and Retina declarations |
