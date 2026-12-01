@@ -137,8 +137,7 @@ and stop at the first failing step:
 
 Tell the user, don't fix: the routes are experimental and can change between Ollama
 releases; the query or link leaves the Mac through Ollama's cloud under their account;
-and Ollama needs macOS 14 or newer (README) while Avatar targets 13+, so Direct Ollama
-has a higher floor than the app. Anything that needs new routes or behavior in Avatar
+and Ollama needs macOS 14 or newer (README), the same floor Avatar declares. Anything that needs new routes or behavior in Avatar
 goes through `add-avatar-feature` (allowlist entry, `SECURITY.md` row, contract test).
 
 ## Report format

@@ -3,7 +3,7 @@
 **A little creature. A conversation within reach.**
 
 Avatar puts your local AI on your desktop as a walking companion for **Apple
-Silicon Macs running macOS 13 or newer**, written in Rust. Click the creature,
+Silicon Macs running macOS 14 or newer**, written in Rust. Click the creature,
 ask a question, and read the answer right above it. Its moods show when it is
 resting, thinking, talking, or needs attention.
 

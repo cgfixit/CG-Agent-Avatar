@@ -6,7 +6,8 @@ the same checks CI runs.
 
 ## Prerequisites
 
-The native app targets Apple Silicon macOS 13+. You need:
+The native app targets Apple Silicon macOS 14+ (`LSMinimumSystemVersion` 14.0; it calls
+`NSApplication.activate`, which macOS 14 introduced). You need:
 
 - Apple's Command Line Tools: `xcode-select --install`
 - Python 3.8 or newer (`python3`, included with current Command Line Tools),

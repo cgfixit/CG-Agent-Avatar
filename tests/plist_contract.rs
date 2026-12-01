@@ -44,6 +44,27 @@ fn ats_local_networking_only() {
 
 #[test]
 fn macos_support_and_retina_are_declared() {
-    assert_value("LSMinimumSystemVersion", "<string>13.0</string>");
+    assert_value("LSMinimumSystemVersion", "<string>14.0</string>");
     assert_value("NSHighResolutionCapable", "<true/>");
+}
+
+/// `NSApplication.activate` exists only on macOS 14 and later, so the floor the
+/// bundle declares can't drop below that while `app.rs` calls it.
+#[test]
+fn declared_floor_covers_the_appkit_calls_app_rs_makes() {
+    let app = include_str!("../src/app.rs");
+    let prod = app.split("#[cfg(test)]").next().expect("prod");
+    let floor = PLIST
+        .split("<key>LSMinimumSystemVersion</key>")
+        .nth(1)
+        .and_then(|rest| rest.split("<string>").nth(1))
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.trim().parse::<u32>().ok())
+        .expect("LSMinimumSystemVersion major version");
+    if prod.contains(".activate();") {
+        assert!(
+            floor >= 14,
+            "app.rs calls NSApplication.activate (macOS 14+) but the floor is {floor}"
+        );
+    }
 }
