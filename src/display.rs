@@ -240,6 +240,9 @@ pub fn with_length_note(reply: &str) -> String {
     )
 }
 
+/// Shown when **New Chat** forgets the earlier conversation.
+pub const NEW_CHAT: &str = "New chat. Earlier messages are forgotten.";
+
 /// Shown when **Stop** ends a turn before any of the reply arrived.
 pub const STOPPED_BEFORE_REPLY: &str = "Stopped before the reply started.";
 

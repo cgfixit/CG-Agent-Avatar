@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::client::Flow;
 use crate::display;
 use crate::http::{self, EventError, EventStream, ReadError, MAX_BODY};
+use crate::memory::Exchange;
 use crate::origin::{LoopbackOrigin, OriginError};
 use crate::settings::OutputStyle;
 use crate::validate::{self, ValidateError};
@@ -110,7 +111,7 @@ struct ChatMessage<'a> {
 #[derive(Serialize)]
 struct ChatBody<'a> {
     model: &'static str,
-    messages: [ChatMessage<'a>; 2],
+    messages: Vec<ChatMessage<'a>>,
     stream: bool,
     max_tokens: u32,
     reasoning_effort: &'static str,
@@ -243,13 +244,8 @@ impl Ollama {
         self.chat_stream(message, OutputStyle::Default, "", &mut |_| Flow::Continue)
     }
 
-    /// Replies to one user message. An explicit web request ("search the web
-    /// for …", "read <link>") runs one lookup first; anything else is a plain
-    /// local chat that never touches the web routes.
-    ///
-    /// `on_text` sees the reply so far each time the model adds to it and may
-    /// stop the turn. It is a preview: the returned reply is the finished one,
-    /// with any lookup note, offer line, or length note this module adds.
+    /// Replies to one user message with no earlier conversation. See
+    /// [`Ollama::chat_turn`].
     pub fn chat_stream(
         &self,
         message: &str,
@@ -257,15 +253,36 @@ impl Ollama {
         custom: &str,
         on_text: &mut dyn FnMut(&str) -> Flow,
     ) -> Result<String, OllamaError> {
+        self.chat_turn(message, &[], style, custom, on_text)
+    }
+
+    /// Replies to one user message, after the `earlier` exchanges of this
+    /// conversation (see `memory`). An explicit web request ("search the web
+    /// for …", "read <link>") in the current message runs one lookup first;
+    /// anything else is a plain local chat that never touches the web routes.
+    /// Earlier messages never trigger a lookup, and earlier lookup results
+    /// are never resent.
+    ///
+    /// `on_text` sees the reply so far each time the model adds to it and may
+    /// stop the turn. It is a preview: the returned reply is the finished one,
+    /// with any lookup note, offer line, or length note this module adds.
+    pub fn chat_turn(
+        &self,
+        message: &str,
+        earlier: &[Exchange],
+        style: OutputStyle,
+        custom: &str,
+        on_text: &mut dyn FnMut(&str) -> Flow,
+    ) -> Result<String, OllamaError> {
         let message = validate::message(message)?;
         let system = style.system_prompt(custom)?;
         let (context, sent) = match web_intent::parse(message) {
-            Intent::Chat => return self.complete(message, &system, on_text),
+            Intent::Chat => return self.complete(earlier, message, &system, on_text),
             // Too thin to send anywhere: answer here, then offer the phrase
             // that would search. Nothing leaves the machine.
             Intent::Offer(query) => {
                 return Ok(display::with_search_offer(
-                    &self.complete(message, &system, on_text)?,
+                    &self.complete(earlier, message, &system, on_text)?,
                     &query,
                 ))
             }
@@ -285,7 +302,12 @@ impl Ollama {
             }
         };
         let reply = self
-            .complete(&format!("{context}\n\n{message}"), &system, on_text)
+            .complete(
+                earlier,
+                &format!("{context}\n\n{message}"),
+                &system,
+                on_text,
+            )
             .map_err(|e| match e {
                 // The app turns these into actionable text ("pull …",
                 // "ollama asleep"), which matters more than the note. A turn
@@ -337,11 +359,12 @@ impl Ollama {
 
     fn complete(
         &self,
+        earlier: &[Exchange],
         user: &str,
         system: &str,
         on_text: &mut dyn FnMut(&str) -> Flow,
     ) -> Result<String, OllamaError> {
-        let body = chat_body(user, system);
+        let body = chat_body(earlier, user, system);
         let deadline = Instant::now() + CHAT_TIMEOUT;
         let resp = self
             .http
@@ -443,19 +466,31 @@ fn after_lookup(sent: &str, e: OllamaError) -> OllamaError {
     }
 }
 
-fn chat_body<'a>(message: &'a str, system: &'a str) -> ChatBody<'a> {
+/// The system prompt, then each earlier exchange as a user/assistant pair,
+/// then the current message.
+fn chat_body<'a>(earlier: &'a [Exchange], message: &'a str, system: &'a str) -> ChatBody<'a> {
+    let mut messages = Vec::with_capacity(2 + 2 * earlier.len());
+    messages.push(ChatMessage {
+        role: "system",
+        content: system,
+    });
+    for exchange in earlier {
+        messages.push(ChatMessage {
+            role: "user",
+            content: &exchange.user,
+        });
+        messages.push(ChatMessage {
+            role: "assistant",
+            content: &exchange.assistant,
+        });
+    }
+    messages.push(ChatMessage {
+        role: "user",
+        content: message,
+    });
     ChatBody {
         model: MODEL,
-        messages: [
-            ChatMessage {
-                role: "system",
-                content: system,
-            },
-            ChatMessage {
-                role: "user",
-                content: message,
-            },
-        ],
+        messages,
         stream: true,
         max_tokens: MAX_TOKENS,
         reasoning_effort: REASONING_EFFORT,
@@ -577,7 +612,12 @@ fn response_bytes(resp: reqwest::blocking::Response) -> Result<Vec<u8>, OllamaEr
 }
 
 pub fn chat_body_json(message: &str) -> Value {
-    serde_json::to_value(chat_body(message, SYSTEM_PROMPT)).expect("ollama chat body")
+    chat_body_json_after(&[], message)
+}
+
+/// The chat body for `message` after the `earlier` exchanges, for contract tests.
+pub fn chat_body_json_after(earlier: &[Exchange], message: &str) -> Value {
+    serde_json::to_value(chat_body(earlier, message, SYSTEM_PROMPT)).expect("ollama chat body")
 }
 
 #[cfg(test)]
@@ -597,9 +637,10 @@ mod tests {
         let ollama = Ollama::from_origin(origin_for(&server)).unwrap();
         for style in OutputStyle::ALL {
             let system = style.system_prompt(custom).unwrap();
-            let expected: Value =
-                serde_json::from_str(&serde_json::to_string(&chat_body("hi", &system)).unwrap())
-                    .unwrap();
+            let expected: Value = serde_json::from_str(
+                &serde_json::to_string(&chat_body(&[], "hi", &system)).unwrap(),
+            )
+            .unwrap();
             assert_eq!(expected["messages"].as_array().unwrap().len(), 2);
             assert!(expected.get("tools").is_none());
             let chat = server
@@ -1120,6 +1161,78 @@ mod tests {
         println!("previews: {seen:?}\nfinal: {reply:?}");
         assert_eq!(seen, ["Hel", "Hello \u{1f44b}"]);
         assert_eq!(reply, "Hello \u{1f44b}");
+    }
+
+    #[test]
+    fn follow_ups_carry_earlier_exchanges_but_never_earlier_lookups() {
+        let mut server = mockito::Server::new();
+        // An earlier "search the web" message is history, not a request.
+        let search = server
+            .mock("POST", POST_WEB_SEARCH)
+            .with_body(r#"{"results":[{"title":"t","url":"https://e.com","content":"fresh"}]}"#)
+            .expect(1)
+            .create();
+        let earlier = [Exchange {
+            user: "search the web for rust 1.90".into(),
+            assistant: "It shipped in September.".into(),
+        }];
+        let o = Ollama::from_origin(origin_for(&server)).unwrap();
+        let follow_up = server
+            .mock("POST", POST_CHAT)
+            .match_body(mockito::Matcher::PartialJson(serde_json::json!({
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": "search the web for rust 1.90"},
+                    {"role": "assistant", "content": "It shipped in September."},
+                    {"role": "user", "content": "what changed in it?"},
+                ]
+            })))
+            .with_body(sse_reply("Mostly lints."))
+            .expect(1)
+            .create();
+        let reply = o
+            .chat_turn(
+                "what changed in it?",
+                &earlier,
+                OutputStyle::Default,
+                "",
+                &mut |_| Flow::Continue,
+            )
+            .unwrap();
+        follow_up.assert();
+        assert_eq!(reply, "Mostly lints.");
+
+        // A lookup in the current message puts its results in that message
+        // only, after the remembered exchanges.
+        let with_lookup = server
+            .mock("POST", POST_CHAT)
+            .match_request(|req| {
+                let v: Value = serde_json::from_slice(req.body().unwrap()).unwrap();
+                let messages = v["messages"].as_array().unwrap();
+                messages.len() == 4
+                    && messages[1]["content"] == "search the web for rust 1.90"
+                    && messages[2]["content"] == "It shipped in September."
+                    && messages[3]["role"] == "user"
+                    && messages[3]["content"].as_str().unwrap().contains("fresh")
+                    && messages[..3]
+                        .iter()
+                        .all(|m| !m["content"].as_str().unwrap().contains("fresh"))
+            })
+            .with_body(sse_reply("Fresh."))
+            .expect(1)
+            .create();
+        let reply = o
+            .chat_turn(
+                "search the web for rust 1.91",
+                &earlier,
+                OutputStyle::Default,
+                "",
+                &mut |_| Flow::Continue,
+            )
+            .unwrap();
+        with_lookup.assert();
+        search.assert();
+        assert_eq!(reply, "Fresh. [via web: searched \"rust 1.91\"]");
     }
 
     #[test]

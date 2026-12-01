@@ -10,6 +10,7 @@ pub mod harness_setup;
 pub mod home;
 mod http;
 pub mod launch;
+pub mod memory;
 pub mod mood;
 pub mod ollama;
 pub mod origin;
