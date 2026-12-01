@@ -15,11 +15,12 @@ use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadOnly
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAlert, NSAlertFirstButtonReturn, NSAppearance,
     NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezelStyle,
-    NSButton, NSColor, NSCompositingOperation, NSControl, NSControlStateValueOff,
-    NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSFont,
-    NSImage, NSMenu, NSMenuItem, NSMenuItemValidation, NSNormalWindowLevel, NSPanel, NSPasteboard,
-    NSPasteboardContentsOptions, NSPasteboardTypeString, NSPopUpButton, NSScreen, NSScrollView,
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSBackingStoreType, NSBezelStyle, NSButton, NSColor, NSCompositingOperation, NSControl,
+    NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent,
+    NSEventModifierFlags, NSFont, NSImage, NSMenu, NSMenuItem, NSMenuItemValidation,
+    NSNormalWindowLevel, NSPanel, NSPasteboard, NSPasteboardContentsOptions,
+    NSPasteboardTypeString, NSPopUpButton, NSRunningApplication, NSScreen, NSScrollView,
     NSSecureTextField, NSSquareStatusItemLength, NSStatusBar, NSStatusItem, NSStatusWindowLevel,
     NSTextField, NSTextFieldDelegate, NSTextView, NSView, NSWindow, NSWindowCollectionBehavior,
     NSWindowStyleMask, NSWorkspace,
@@ -373,6 +374,9 @@ struct DelegateIvars {
     hotkey: Cell<*mut c_void>,
     /// What Carbon answered the last registration; 0 (noErr) when it took.
     hotkey_status: Cell<i32>,
+    /// The app in front when the chat opened from outside Avatar. Closing
+    /// the chat gives focus back to it.
+    previous_app: RefCell<Option<Retained<NSRunningApplication>>>,
     walk: RefCell<Walk>,
     reply_presentation: RefCell<ReplyPresentation>,
     /// Messages sent this run, for Up and Down in the chat field.
@@ -452,6 +456,12 @@ define_class!(
         }
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _n: &NSNotification) {}
+        // Once the user leaves Avatar, the app recorded when the chat opened
+        // is stale. Clicking Close after that must not pull focus back to it.
+        #[unsafe(method(applicationDidResignActive:))]
+        fn did_resign_active(&self, _n: &NSNotification) {
+            *self.ivars().previous_app.borrow_mut() = None;
+        }
     }
 
     impl Delegate {
@@ -764,6 +774,7 @@ impl Delegate {
             ),
             hotkey: Cell::new(ptr::null_mut()),
             hotkey_status: Cell::new(0),
+            previous_app: RefCell::new(None),
             walk: RefCell::new(Walk {
                 x: 24.0,
                 dir: 1.0,
@@ -1774,6 +1785,17 @@ impl Delegate {
     }
 
     fn open_talk(&self) {
+        // Remember the app the user was in before Avatar takes focus.
+        // Reopening from inside Avatar keeps the app recorded earlier.
+        if !NSApplication::sharedApplication(self.mtm()).isActive() {
+            let avatar = NSRunningApplication::currentApplication().processIdentifier();
+            if let Some(app) = NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .filter(|app| app.processIdentifier() != avatar)
+            {
+                *self.ivars().previous_app.borrow_mut() = Some(app);
+            }
+        }
         {
             let mut walk = self.ivars().walk.borrow_mut();
             walk.strip_on = true;
@@ -1797,6 +1819,24 @@ impl Delegate {
             let _ = panel.makeFirstResponder(None);
         }
         self.on_tick();
+        // Give focus back to the app the chat was opened from, unless the
+        // user has already left Avatar or Settings is open. This only
+        // activates that running app; it never launches one.
+        let Some(app) = self.ivars().previous_app.take() else {
+            return;
+        };
+        let settings_open = self
+            .ivars()
+            .settings_window
+            .borrow()
+            .as_ref()
+            .is_some_and(|settings| settings.window.isVisible());
+        if NSApplication::sharedApplication(self.mtm()).isActive()
+            && !settings_open
+            && !app.isTerminated()
+        {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
     }
 
     fn send_chat(&self) {

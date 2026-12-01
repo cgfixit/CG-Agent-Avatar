@@ -456,3 +456,47 @@ fn global_hotkey_is_one_carbon_registration_without_accessibility() {
         assert_ne!(modifiers, 0, "{hotkey:?} has no modifier");
     }
 }
+
+#[test]
+fn focus_handback_only_reactivates_the_recorded_running_app() {
+    let app = include_str!("../src/app.rs");
+    let prod = app.split("#[cfg(test)]").next().expect("prod");
+    let body = |name: &str| {
+        prod.split(&format!("fn {name}(&self)"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n    fn ").next())
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    // The app to return to is read once, as the chat opens, and activated
+    // once, as it closes.
+    assert_eq!(prod.matches("frontmostApplication()").count(), 1);
+    assert!(body("open_talk").contains("frontmostApplication()"));
+    assert_eq!(prod.matches("activateWithOptions(").count(), 1);
+    let close = body("close_talk");
+    assert!(close.contains("activateWithOptions("));
+    // Only while Avatar is still in front, Settings is closed, and the app
+    // is still running.
+    for guard in ["isActive()", "isVisible()", "isTerminated()"] {
+        assert!(close.contains(guard), "close_talk does not check {guard}");
+    }
+    // Leaving Avatar forgets the recorded app.
+    let resign = prod
+        .split("applicationDidResignActive:")
+        .nth(1)
+        .and_then(|rest| rest.split("#[unsafe(method(").next())
+        .expect("applicationDidResignActive:");
+    assert!(resign.contains("previous_app.borrow_mut() = None"));
+    // Handing focus back never launches anything: Launch Services is
+    // reached only from launch.rs, by bundle identifier.
+    for launch in [
+        "openApplicationAtURL",
+        "launchApplication",
+        "URLForApplicationWithBundleIdentifier",
+        "Command::new",
+    ] {
+        assert!(!prod.contains(launch), "app.rs launches: {launch}");
+    }
+    let launch = include_str!("../src/launch.rs");
+    assert_eq!(launch.matches("openApplicationAtURL").count(), 1);
+    assert!(!launch.contains("launchApplication"));
+}
