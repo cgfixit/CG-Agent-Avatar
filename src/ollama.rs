@@ -1235,6 +1235,39 @@ mod tests {
         assert_eq!(reply, "Fresh. [via web: searched \"rust 1.91\"]");
     }
 
+    /// The app remembers the last preview as the model's words for follow-ups,
+    /// so it must never carry a note this module appends to the reply.
+    #[test]
+    fn the_last_preview_is_the_model_text_without_notes() {
+        let mut server = mockito::Server::new();
+        let _search = server
+            .mock("POST", POST_WEB_SEARCH)
+            .with_body(r#"{"results":[{"title":"t","url":"https://e.com","content":"web text"}]}"#)
+            .create();
+        let o = Ollama::from_origin(origin_for(&server)).unwrap();
+        // Plain chat adds nothing; an offer, a lookup, and a cut reply each add a note.
+        for (message, finish, noted) in [
+            ("what is rust?", "stop", false),
+            ("google rust", "stop", true),
+            ("search the web for rust 1.91", "stop", true),
+            ("write an essay", "length", true),
+        ] {
+            let _chat = server
+                .mock("POST", POST_CHAT)
+                .with_body(stream(&["model ", "words"], finish))
+                .create();
+            let mut last = String::new();
+            let reply = o
+                .chat_turn(message, &[], OutputStyle::Default, "", &mut |text| {
+                    last = text.to_string();
+                    Flow::Continue
+                })
+                .unwrap();
+            assert_eq!(last, "model words", "{message}");
+            assert_eq!(reply != last, noted, "{message}: {reply:?}");
+        }
+    }
+
     #[test]
     fn previews_come_before_the_note_a_lookup_adds() {
         let mut server = mockito::Server::new();
