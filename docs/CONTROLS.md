@@ -7,6 +7,7 @@ Left-click the menu-bar icon (top toolbar). Typing does **not** require Harness 
 | **Talk** | Show the strip, focus the text field (works offline) |
 | **Stop** in the toolbar / **Stop Reply** in the menu / **⌘.** while chat is active | Available while a reply is pending (Send turns into Stop). A message still queued returns to the field at once. A reply in progress ends at the next piece the backend sends: the connection closes, Ollama stops generating, and Harness abandons the turn. Before the first words arrive, Stop greys out until then. What arrived stays on screen, ending with `[You stopped this reply here.]`; with nothing yet, the bubble says `Stopped before the reply started.` Either way your message goes back in the field, unless you typed a new draft meanwhile. Return in the field never stops a reply |
 | **Copy Reply** in the menu / **⇧⌘C** while chat is active | Copy the whole finished reply as plain text: past the 8,000-character view, without escape sequences, bidi overrides, or other hidden controls; tabs, line breaks, and any `[via web: …]` note kept. A stopped reply counts as finished, its note included. Unavailable while a reply is pending or the bubble shows a status message. The copy is current-host-only, so Universal Clipboard does not send it to your other devices |
+| **New Chat** in the menu / **⌘N** while Avatar is active | Forget Direct Ollama's earlier exchanges, so the next message starts a fresh conversation. The bubble says `New chat. Earlier messages are forgotten.`; during a reply, that reply still shows but is not remembered. Unavailable when there is nothing to forget or Harness is selected |
 | **Harness (127.0.0.1:8790)** | Optional. Launches or activates the installed `CG Agent Harness.app` by bundle identifier, then checks the configured port and desktop sidecar for a confirmed status response; HTTPS with a pinned certificate on fresh homes, plain HTTP only on legacy homes with no `tls/server.pem` |
 | **Direct Ollama (qwen3.8:27b-mlx)** | Default. Sends the bundled Soul prompt as a system message via `http://127.0.0.1:11434/v1/chat/completions` |
 | **Harness Login…** | Prompts for a harness account username and password (native secure text entry), then logs in for later Harness chats |
@@ -49,8 +50,11 @@ While a message is queued or being answered the Send button reads **Stop**;
 you can keep typing the next draft, and Return will not send it until the
 reply ends. The panel identifies the selected backend
 and, for Harness, the model it reports and whether that model is a cloud one.
-Direct Ollama sends only the current message plus the bundled system prompt and selected output style,
-and the results of one lookup when you ask for one. It asks for a direct answer
+Direct Ollama sends the current message plus the bundled system prompt and selected output style,
+the results of one lookup when you ask for one, and up to six earlier exchanges of this chat:
+your messages and the model's answers, without lookup results or Avatar's notes. The label
+reads `Direct Ollama · N earlier` while follow-ups carry them; **New Chat**, switching
+backends, or quitting forgets them. A stopped or failed reply is not remembered. It asks for a direct answer
 with no hidden reasoning pass (`reasoning_effort: "none"`) and Qwen's published
 non-thinking sampling, so replies arrive sooner. Harness uses a server-side session. The input accepts up to 32,768 characters
 after trimming, rejects NUL characters, and leaves invalid input unsent. A draft over the limit also shows a short notice in the bubble and stays in the field.

@@ -53,23 +53,37 @@ pub fn describe(status: &Status) -> Option<BackendDetail> {
 
 /// The backend label and tooltip for the chat panel. While a reply is pending
 /// the model name gives way to the activity, but the cloud marker stays.
+/// `remembered` counts the earlier Direct Ollama exchanges the next message
+/// carries (see `memory`), so the label says when a follow-up has context.
 pub fn panel_label(
     harness: bool,
     detail: Option<&BackendDetail>,
     in_flight: bool,
+    remembered: usize,
 ) -> (String, String) {
-    let (label, tooltip) = match (harness, detail) {
-        (false, _) => (
-            "Direct Ollama".to_string(),
-            "Direct Ollama on this Mac. A web lookup you ask for goes out through Ollama."
-                .to_string(),
-        ),
-        (true, None) => (
-            "Harness".to_string(),
-            "Harness has not confirmed a model yet.".to_string(),
-        ),
-        (true, Some(detail)) => (detail.label.clone(), detail.tooltip.clone()),
-    };
+    let (label, tooltip) =
+        match (harness, detail) {
+            (false, _) if remembered > 0 => (
+                format!("Direct Ollama · {remembered} earlier"),
+                format!(
+                "Direct Ollama on this Mac. Your next message also sends the last {remembered} \
+                 {} of this chat, kept only in memory; New Chat (⌘N) forgets {}. \
+                 A web lookup you ask for goes out through Ollama.",
+                if remembered == 1 { "exchange" } else { "exchanges" },
+                if remembered == 1 { "it" } else { "them" },
+            ),
+            ),
+            (false, _) => (
+                "Direct Ollama".to_string(),
+                "Direct Ollama on this Mac. A web lookup you ask for goes out through Ollama."
+                    .to_string(),
+            ),
+            (true, None) => (
+                "Harness".to_string(),
+                "Harness has not confirmed a model yet.".to_string(),
+            ),
+            (true, Some(detail)) => (detail.label.clone(), detail.tooltip.clone()),
+        };
     if !in_flight {
         return (label, tooltip);
     }
@@ -424,6 +438,27 @@ mod tests {
     }
 
     #[test]
+    fn ollama_label_says_when_a_follow_up_carries_earlier_messages() {
+        let (label, tooltip) = panel_label(false, None, false, 0);
+        assert_eq!(label, "Direct Ollama");
+        assert!(!tooltip.contains("New Chat"));
+        let (label, tooltip) = panel_label(false, None, false, 1);
+        assert_eq!(label, "Direct Ollama · 1 earlier");
+        assert!(tooltip.contains("the last 1 exchange of this chat"));
+        assert!(tooltip.contains("New Chat (⌘N) forgets it."));
+        let (label, tooltip) = panel_label(false, None, false, 3);
+        println!("{label}\n{tooltip}");
+        assert_eq!(label, "Direct Ollama · 3 earlier");
+        assert!(tooltip.contains("last 3 exchanges") && tooltip.contains("forgets them"));
+        // Harness keeps its own server-side session; the count never shows there.
+        assert_eq!(panel_label(true, None, false, 3).0, "Harness");
+        assert_eq!(
+            panel_label(false, None, true, 3).0,
+            "Direct Ollama · Thinking…"
+        );
+    }
+
+    #[test]
     fn label_marks_cloud_before_the_model_and_sanitizes_names() {
         assert_eq!(describe(&status("", "", true, true)), None);
         let local = describe(&status("qwen3.8:27b", "ollama", true, false)).unwrap();
@@ -442,18 +477,18 @@ mod tests {
             local.label, local.tooltip, remote.label, hostile.label
         );
         assert_eq!(
-            panel_label(false, None, true).0,
+            panel_label(false, None, true, 0).0,
             "Direct Ollama · Thinking…"
         );
-        assert_eq!(panel_label(true, None, false).0, "Harness");
+        assert_eq!(panel_label(true, None, false, 0).0, "Harness");
         assert_eq!(
-            panel_label(true, Some(&local), true).0,
+            panel_label(true, Some(&local), true, 0).0,
             "Harness · Thinking…"
         );
-        assert_eq!(panel_label(true, Some(&remote), false).0, remote.label);
+        assert_eq!(panel_label(true, Some(&remote), false, 0).0, remote.label);
         // The cloud marker outlives the model name while a reply is pending.
         assert_eq!(
-            panel_label(true, Some(&remote), true).0,
+            panel_label(true, Some(&remote), true, 0).0,
             "Harness · cloud · Thinking…"
         );
         assert!(hostile.label.starts_with("Harness · cloud · evil name"));

@@ -130,8 +130,9 @@ layer that can hold it.
   - The model tag is the constant `qwen3.8:27b-mlx`; `tags_ok` requires that
     exact tag, and a chat 404 with the tag absent becomes `ModelMissing`.
   - Each chat carries the bundled `resources/direct-ollama-system.md` as the
-    system message with the selected output style, plus the current message:
-    no history, no tools. It sends
+    system message with the selected output style, then the earlier exchanges
+    `memory.rs` passes in (`chat_turn`), then the current message; no tools,
+    and never an earlier lookup's results. It sends
     `reasoning_effort: "none"` and Qwen's non-thinking sampling (temperature 0.7,
     top_p 0.8, presence_penalty 1.5), since Ollama's OpenAI route would otherwise
     think at "medium" and sample at 1.0. An explicit lookup phrase adds one search
@@ -164,6 +165,11 @@ layer that can hold it.
 - **`draft.rs`**: `Unanswered`, the in-memory slot that carries an unanswered
   message from the chat worker back to the blank chat field, so Return retries
   it. A draft typed meanwhile always wins; the slot never persists or resends.
+- **`memory.rs`**: `Memory`, Direct Ollama's follow-up context: the last
+  finished exchanges (user message + the model's own text, no notes or web
+  results), bounded at 6 exchanges / 16,000 chars, in memory only. An epoch
+  from `recall` must match at `remember`, so **New Chat** or a backend switch
+  during a reply drops it.
 - **`recall.rs`**: `Recall`, the last 50 sent messages, which Up and Down step
   through in the chat field as in a shell; Down past the newest restores the
   draft, and an edited message is never replaced. It only fills the field; it
@@ -218,7 +224,7 @@ style checks. Read the relevant one before touching networking, process spawning
 
 | File | Locks down |
 |---|---|
-| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route |
+| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route; follow-up memory stays in process, bounded, forgotten on backend switch, and never reaches Harness |
 | `tests/objections.rs` | SSRF baits rejected, CSRF injection shapes, session IDs shaped like paths, oversized bodies, token redaction in `Debug` |
 | `tests/lsof_argv.rs` | argv-only loopback `lsof`; Ollama and privileged ports skipped |
 | `tests/plist_contract.rs` | bundle identity key/value pairs, `LSUIElement` true (no Dock), ATS local networking true, macOS 13+ and Retina declarations |

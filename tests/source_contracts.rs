@@ -172,9 +172,22 @@ fn ollama_web_lookups_stay_on_the_loopback_daemon() {
     ] {
         assert!(!prod.contains(banned), "ollama.rs mentions {banned}");
     }
-    // Plain chat is still exactly the Soul prompt plus the user's message.
+    // A fresh chat is still exactly the Soul prompt plus the user's message;
+    // a follow-up adds only remembered user/assistant text, never tools.
     let v = cg_agent::ollama::chat_body_json("hi");
     assert_eq!(v["messages"].as_array().map(Vec::len), Some(2));
+    let earlier = [cg_agent::memory::Exchange {
+        user: "what is rust?".into(),
+        assistant: "A language.".into(),
+    }];
+    let v = cg_agent::ollama::chat_body_json_after(&earlier, "who made it?");
+    let roles: Vec<_> = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["system", "user", "assistant", "user"]);
     assert!(v.get("tools").is_none());
     // Presentation preferences never replace the capability/lookup rules.
     for style in cg_agent::settings::OutputStyle::ALL {
@@ -340,4 +353,70 @@ fn stop_only_drops_the_stream_and_reaches_only_its_turn() {
     turns.request_stop();
     assert!(!turns.stop_requested(turns.begin()));
     assert!(turns.stop_requested(first));
+}
+
+#[test]
+fn follow_up_memory_stays_in_process_and_only_reaches_direct_ollama() {
+    let memory = include_str!("../src/memory.rs");
+    let memory = memory.split("#[cfg(test)]").next().expect("prod");
+    // Remembered exchanges are a plain in-memory list: no disk, network,
+    // environment, preferences, or logging.
+    for io in [
+        "std::fs",
+        "std::io",
+        "std::env",
+        "std::net",
+        "reqwest",
+        "NSUserDefaults",
+        "println!",
+        "eprintln!",
+        "dbg!",
+        "log::",
+        "tracing",
+    ] {
+        assert!(!memory.contains(io), "memory.rs reaches past memory: {io}");
+    }
+    let app = include_str!("../src/app.rs");
+    let prod = app.split("#[cfg(test)]").next().expect("prod");
+    // Read once, for the Direct Ollama turn; written once, after a finished
+    // reply, with the epoch it was read under, so New Chat during a reply wins.
+    assert_eq!(
+        prod.matches("shared.memory.lock().unwrap().recall()")
+            .count(),
+        1
+    );
+    assert_eq!(
+        prod.matches(".remember(epoch, &message, &partial)").count(),
+        1
+    );
+    // The Harness client never sees it: Harness keeps its own session.
+    let client = include_str!("../src/client.rs");
+    assert!(!client.contains("crate::memory") && !client.contains("Exchange"));
+    // Switching backends forgets it, and saved preferences never carry it.
+    let switch = prod
+        .split("fn set_backend")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("set_backend");
+    assert!(switch.contains("shared.memory.lock().unwrap().forget();"));
+    let persist = prod
+        .split("fn persist_settings")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("persist_settings");
+    assert!(!persist.contains("memory"));
+    // Bounded, whatever the conversation.
+    let mut m = cg_agent::memory::Memory::default();
+    for _ in 0..50 {
+        let (epoch, _) = m.recall();
+        m.remember(epoch, &"q".repeat(40_000), &"a".repeat(40_000));
+    }
+    let total: usize = m
+        .recall()
+        .1
+        .iter()
+        .map(|e| e.user.chars().count() + e.assistant.chars().count())
+        .sum();
+    assert!(m.len() <= cg_agent::memory::MAX_EXCHANGES);
+    assert!(total <= cg_agent::memory::MAX_CHARS);
 }
