@@ -15,6 +15,7 @@ pub mod mood;
 pub mod ollama;
 pub mod origin;
 pub mod paths;
+pub mod recall;
 pub mod settings;
 pub mod theme;
 pub mod tls;

@@ -14,16 +14,17 @@ use objc2_app_kit::{
     NSAccessibility, NSAccessibilityButtonRole, NSAlert, NSAlertFirstButtonReturn, NSAppearance,
     NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBezelStyle,
-    NSButton, NSColor, NSCompositingOperation, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSFont, NSImage, NSMenu, NSMenuItem, NSMenuItemValidation,
-    NSNormalWindowLevel, NSPanel, NSPasteboard, NSPasteboardContentsOptions,
-    NSPasteboardTypeString, NSPopUpButton, NSScreen, NSScrollView, NSSecureTextField,
-    NSSquareStatusItemLength, NSStatusBar, NSStatusItem, NSStatusWindowLevel, NSTextField,
-    NSTextView, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSButton, NSColor, NSCompositingOperation, NSControl, NSControlStateValueOff,
+    NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSFont,
+    NSImage, NSMenu, NSMenuItem, NSMenuItemValidation, NSNormalWindowLevel, NSPanel, NSPasteboard,
+    NSPasteboardContentsOptions, NSPasteboardTypeString, NSPopUpButton, NSScreen, NSScrollView,
+    NSSecureTextField, NSSquareStatusItemLength, NSStatusBar, NSStatusItem, NSStatusWindowLevel,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint,
-    NSRect, NSSize, NSString, NSTimer, NSUserDefaults,
+    NSRange, NSRect, NSSize, NSString, NSTimer, NSUserDefaults,
 };
 
 use crate::client::{ChatEvent, Client, ClientError, Flow, SessionJar, Status};
@@ -36,6 +37,7 @@ use crate::memory::Memory;
 use crate::mood::{self, Health, Mood};
 use crate::ollama::{self, Ollama, OllamaError};
 use crate::origin::LoopbackOrigin;
+use crate::recall::Recall;
 use crate::settings::{OutputStyle, Settings};
 use crate::theme;
 use crate::turn::Turns;
@@ -309,6 +311,8 @@ struct DelegateIvars {
     settings: RefCell<Settings>,
     walk: RefCell<Walk>,
     reply_presentation: RefCell<ReplyPresentation>,
+    /// Messages sent this run, for Up and Down in the chat field.
+    recall: RefCell<Recall>,
     shared: Arc<Shared>,
 }
 
@@ -333,6 +337,49 @@ define_class!(
             }
         }
     }
+
+    unsafe impl NSControlTextEditingDelegate for Delegate {
+        // Up and Down in the chat field step through the messages sent this
+        // run, as in a shell. Any other command, or an arrow with nothing to
+        // show, keeps AppKit's own caret movement.
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn control_text_view_do_command(
+            &self,
+            _control: &NSControl,
+            editor: &NSTextView,
+            command: Sel,
+        ) -> bool {
+            let field = editor.string();
+            let entry = {
+                let mut recall = self.ivars().recall.borrow_mut();
+                if command == sel!(moveUp:) {
+                    recall.older(&field.to_string())
+                } else if command == sel!(moveDown:) {
+                    recall.newer(&field.to_string())
+                } else {
+                    None
+                }
+            };
+            // The field editor holds the text while the field is focused. It
+            // is replaced there as an undoable edit, so ⌘Z brings back what
+            // was in the field, and the caret goes to the end.
+            match entry {
+                Some(entry) => {
+                    let text = NSString::from_str(&entry);
+                    let all = NSRange::new(0, field.length());
+                    if editor.shouldChangeTextInRange_replacementString(all, Some(&text)) {
+                        editor.replaceCharactersInRange_withString(all, &text);
+                        editor.didChangeText();
+                        editor.setSelectedRange(NSRange::new(text.length(), 0));
+                    }
+                    true
+                }
+                None => false,
+            }
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Delegate {}
 
     unsafe impl NSApplicationDelegate for Delegate {
         #[unsafe(method(applicationDidFinishLaunching:))]
@@ -649,6 +696,7 @@ impl Delegate {
                 last_mood: Mood::Asleep,
             }),
             reply_presentation: RefCell::new(ReplyPresentation::new(&theme::active().metrics)),
+            recall: RefCell::new(Recall::default()),
             shared,
         });
         unsafe { msg_send![super(this), init] }
@@ -1069,10 +1117,11 @@ impl Delegate {
             f.setFont(Some(&NSFont::systemFontOfSize(active.palette.font_size)));
             f.setAccessibilityLabel(Some(ns_string!("Message")));
             f.setToolTip(Some(ns_string!(
-                "Return to send. Your draft stays here while a reply is pending."
+                "Return to send; Up and Down bring back earlier messages. Your draft stays here while a reply is pending."
             )));
             f.setTarget(Some(self.as_ref()));
             f.setAction(Some(sel!(sendChat:)));
+            f.setDelegate(Some(ProtocolObject::from_ref(self)));
             f.setHidden(true);
             overlay.addSubview(&f);
             f
@@ -1616,6 +1665,7 @@ impl Delegate {
                 custom_style: settings.custom_style.clone(),
             });
         }
+        self.ivars().recall.borrow_mut().sent(trimmed);
         self.ivars().walk.borrow_mut().reply_expanded = false;
         field.setStringValue(ns_string!(""));
         self.open_talk();

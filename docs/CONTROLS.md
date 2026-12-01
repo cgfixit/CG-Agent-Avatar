@@ -18,6 +18,7 @@ Left-click the menu-bar icon (top toolbar). Typing does **not** require Harness 
 | **Quit CG-Agent-MacOS-Avatar** | Terminate |
 | Click the creature | Same as Talk |
 | Type, Return or **Send** | Send. Reply appears in the bubble **above** the avatar; while a request is busy, Return leaves the next draft in the field and the button reads **Stop** |
+| **↑** / **↓** in the field | Step through the messages you've sent since launch, newest first, as in a shell; **↓** past the newest brings back what you were typing. A recalled message only fills the field: edit it, or press Return to send it again. Once you edit one, **↓** leaves your edit alone and **↑** starts over from the newest, keeping the edit as your draft. Works with either backend. The last 50 messages are kept in memory only, never saved, and are gone when Avatar quits |
 | A turn ends without an answer | The message you sent goes back in the field (it was cleared on Send) and the bubble shows the reason; press Return to send it again. Applies to every error below, to Harness login or setup prompts, and to switching backends mid-reply. If you typed a new draft while waiting, that draft stays and the old message is dropped. Nothing is resent on its own |
 | **Close** | Hide the chat and let the creature roam again; reopening preserves the draft, reply, and expansion state |
 | `search the web for …`, `please look up …`, `google: …` | Direct Ollama runs one web search first, then answers from the results. See [Web lookups](#web-lookups-direct-ollama) |

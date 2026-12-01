@@ -271,6 +271,64 @@ fn unanswered_message_stays_in_memory_and_returns_only_to_the_field() {
 }
 
 #[test]
+fn sent_messages_recall_stays_in_memory_and_only_fills_the_field() {
+    let recall = include_str!("../src/recall.rs");
+    let recall = recall.split("#[cfg(test)]").next().expect("prod");
+    // The history is plain memory: no disk, network, environment,
+    // preferences, or logging.
+    for io in [
+        "std::fs",
+        "std::io",
+        "std::env",
+        "std::net",
+        "reqwest",
+        "NSUserDefaults",
+        "println!",
+        "eprintln!",
+        "dbg!",
+        "log::",
+        "tracing",
+    ] {
+        assert!(!recall.contains(io), "recall.rs reaches past memory: {io}");
+    }
+    let app = include_str!("../src/app.rs");
+    let prod = app.split("#[cfg(test)]").next().expect("prod");
+    // A message is recorded once, only after it is queued to send.
+    assert_eq!(prod.matches(".sent(").count(), 1);
+    let send_chat = prod
+        .split("fn send_chat(&self)")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("send_chat");
+    let queued = send_chat
+        .find("*pending = Some(PendingChat")
+        .expect("queued");
+    let recorded = send_chat
+        .find("self.ivars().recall.borrow_mut().sent(trimmed);")
+        .expect("recorded");
+    assert!(queued < recorded);
+    // Up and Down only write the chat field's editor; Return still sends
+    // through validate::message.
+    assert!(prod.contains("f.setDelegate(Some(ProtocolObject::from_ref(self)));"));
+    assert!(send_chat.contains("validate::message(&value)"));
+    // Saved preferences never carry it.
+    let persist = prod
+        .split("fn persist_settings")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    fn ").next())
+        .expect("persist_settings");
+    assert!(!persist.contains("recall"));
+    // An edited message is never replaced, and Down past the newest brings
+    // the draft back.
+    let mut history = cg_agent::recall::Recall::default();
+    history.sent("first");
+    history.sent("second");
+    assert_eq!(history.older("draft").as_deref(), Some("second"));
+    assert_eq!(history.newer("second, edited"), None);
+    assert_eq!(history.newer("second").as_deref(), Some("draft"));
+}
+
+#[test]
 fn stop_only_drops_the_stream_and_reaches_only_its_turn() {
     let app = include_str!("../src/app.rs");
     let prod = app.split("#[cfg(test)]").next().expect("prod");
