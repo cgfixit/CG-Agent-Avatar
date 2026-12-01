@@ -9,6 +9,9 @@ resting, thinking, talking, or needs attention.
 
 - **Stay in the flow.** Open a chat panel that holds still, send with Return or
   **Send**, and close it without losing your draft or the reply.
+- **Ask from any app.** Press **⇧⌘Space** wherever you are to bring up the
+  chat, ready to type; press it again to put it away. Pick another shortcut, or
+  turn it off, in **Settings…**. No Accessibility permission needed.
 - **Watch the answer arrive.** Replies appear as they are written, from a local
   Ollama and from Harness alike, instead of after a long `…thinking`.
 - **Stop when you've read enough.** **Stop** (or **⌘.**) ends a reply that's

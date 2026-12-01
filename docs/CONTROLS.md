@@ -5,6 +5,7 @@ Left-click the menu-bar icon (top toolbar). Typing does **not** require Harness 
 | Input | Action |
 |---|---|
 | **Talk** | Show the strip, focus the text field (works offline) |
+| **⇧⌘Space** in any app (the shortcut chosen in Settings) | Same as Talk, from whatever app is in front: Avatar comes forward with the field focused. Pressed again while the chat is open and Avatar is in front, it closes the chat. macOS sends Avatar only this one key combination, so it needs no Accessibility permission |
 | **Stop** in the toolbar / **Stop Reply** in the menu / **⌘.** while chat is active | Available while a reply is pending (Send turns into Stop). A message still queued returns to the field at once. A reply in progress ends at the next piece the backend sends: the connection closes, Ollama stops generating, and Harness abandons the turn. Before the first words arrive, Stop greys out until then. What arrived stays on screen, ending with `[You stopped this reply here.]`; with nothing yet, the bubble says `Stopped before the reply started.` Either way your message goes back in the field, unless you typed a new draft meanwhile. Return in the field never stops a reply |
 | **Copy Reply** in the menu / **⇧⌘C** while chat is active | Copy the whole finished reply as plain text: past the 8,000-character view, without escape sequences, bidi overrides, or other hidden controls; tabs, line breaks, and any `[via web: …]` note kept. A stopped reply counts as finished, its note included. Unavailable while a reply is pending or the bubble shows a status message. The copy is current-host-only, so Universal Clipboard does not send it to your other devices |
 | **New Chat** in the menu / **⌘N** while Avatar is active | Forget Direct Ollama's earlier exchanges, so the next message starts a fresh conversation. The bubble says `New chat. Earlier messages are forgotten.`; during a reply, that reply still shows but is not remembered. Unavailable when there is nothing to forget or Harness is selected |
@@ -14,7 +15,7 @@ Left-click the menu-bar icon (top toolbar). Typing does **not** require Harness 
 | **Open Harness** | Brings the installed `CG Agent Harness.app` forward (launching it if needed) by bundle identifier, without changing the selected backend or restarting setup. Use it when the bubble sends you to Harness to fix something |
 | **Harness Password Reset…** | After logging in with a bootstrap password, securely replaces only that authenticated account's password |
 | **Style** in the toolbar / **Ollama Output Style** in the menu | Choose Default, Concise, Detailed, or Custom for the next Direct Ollama message |
-| **Settings…** in the toolbar or menu / **⌘,** while Avatar is active | Open the native settings window for output style and three macOS preferences |
+| **Settings…** in the toolbar or menu / **⌘,** while Avatar is active | Open the native settings window for output style, the chat shortcut, and three macOS preferences |
 | **Quit CG-Agent-MacOS-Avatar** | Terminate |
 | Click the creature | Same as Talk |
 | Type, Return or **Send** | Send. Reply appears in the bubble **above** the avatar; while a request is busy, Return leaves the next draft in the field and the button reads **Stop** |
@@ -83,7 +84,7 @@ with a smaller viewport when screen space requires it.
 
 ## Settings
 
-**Settings…** opens a 560 × 510-point native window. **Save** applies changes and
+**Settings…** opens a 560 × 574-point native window. **Save** applies changes and
 remembers them on this Mac across launches. **Cancel**, Escape, or closing the
 window discards unsaved changes. Standard ⌘A, ⌘C, ⌘X, and ⌘V work in text fields.
 
@@ -92,6 +93,7 @@ window discards unsaved changes. Standard ⌘A, ⌘C, ⌘X, and ⌘V work in tex
 | Reduce motion | Off | Stops roaming and bobbing. macOS Reduce Motion also stops them even when this checkbox is off. |
 | Show avatar on all Spaces | On | Keeps the avatar available across Spaces, including full-screen apps. Turn off to keep it on its current Space. |
 | Keep avatar above other windows | On | Keeps the companion visible over other windows. Turn off to let ordinary windows cover it. |
+| Open chat from anywhere | ⇧⌘Space | The shortcut that opens the chat from any app: ⇧⌘Space, ⌃⌥⌘Space, ⌥Space, or Off. While Avatar holds it, other apps don't receive it (with ⌥Space, that includes typing a non-breaking space). If another app already holds it, **Save** keeps your other changes, and the window stays open saying `<shortcut> is taken by another app. Pick another shortcut.` |
 
 Direct Ollama styles are **Default** (the existing Soul prompt), **Concise**
 (one to three short sentences), **Detailed** (explanations and examples), and
@@ -178,6 +180,7 @@ CG_AGENT_THEME=fable-protocol ./dist/CG-Agent-MacOS-Avatar.app/Contents/MacOS/cg
 | `ollama: web lookup unavailable (http 429)…` or `(http 5xx)…` | Ollama's web service is rate limiting, or Ollama couldn't reach it. Check the connection and try again later. |
 | `ollama: can't read that link…` | Only public `http(s)` pages can be read. Refused: `localhost`, private or link-local IPs, `.local` names, single-word hosts, and links with embedded passwords. |
 | A search was answered without looking anything up | Start the message with a command from [Web lookups](#web-lookups-direct-ollama) ("search the web for rust", "please look up rust 1.90 release date", or "google: rust"). Plain questions stay local, and a bare request is answered locally with an offer to search; say it the way the offer reads. |
+| The chat shortcut does nothing | Open **Settings…**. `<shortcut> is taken by another app` means another app registered it first: pick another, or quit that app and Save again. A macOS system shortcut with the same keys (System Settings › Keyboard › Keyboard Shortcuts) wins without any message; change one of the two. |
 | `harness asleep` | Confirm Harness is running and Avatar uses the same home. The desktop sidecar's port may differ from the menu label. |
 | Harness desktop app not found | Install/register the desktop app, or run a headless server for the selected home. |
 | Login succeeds but a chat goes to Ollama | Select Harness explicitly; the login action does not change the backend. |

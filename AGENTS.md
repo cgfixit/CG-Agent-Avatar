@@ -154,7 +154,8 @@ layer that can hold it.
   Launch Services, never by path, spawned process, or arguments.
 
 **Layer 3: portable UI state (no AppKit)**
-- **`settings.rs`**: validated output-style preferences and macOS window choices.
+- **`settings.rs`**: validated output-style preferences, macOS window choices, and
+  the chat shortcut preset (`Hotkey`, with its Carbon key code and modifiers).
   `app.rs` persists them with `NSUserDefaults`; each queued message captures its style.
 - **`harness_setup.rs`**: typed Harness setup phases, advanced by a pinned loopback
   status response, login result, and required password change; generation checks
@@ -190,7 +191,8 @@ layer that can hold it.
 
 **Layer 4: AppKit (macOS only)**
 - **`app.rs`** (`#[cfg(target_os = "macos")]`): status item, menu, overlay, chat
-  field, reply bubble, and native Settings window. Network calls run on worker threads, never on the
+  field, reply bubble, native Settings window, and the one Carbon global hot key
+  (`RegisterEventHotKey`, no Accessibility). Network calls run on worker threads, never on the
   `NSApplication` run loop. Only this file converts `theme::Rgba` to `NSColor`.
 
 ## Hard rules (every agent)
@@ -224,7 +226,7 @@ style checks. Read the relevant one before touching networking, process spawning
 
 | File | Locks down |
 |---|---|
-| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route; follow-up memory stays in process, bounded, forgotten on backend switch, and never reaches Harness |
+| `tests/source_contracts.rs` | no agent routes or `loop` field in `client.rs`; no forwarding headers; no dotenv in `home.rs`; `FORBIDDEN` unreachable; discovery never scans or touches the focus socket; launch by bundle ID only; Ollama loopback, OpenAI-compatible only; web lookups only via the loopback daemon (no cloud host, key, or tools); streamed replies read only through `http::EventStream` under `MAX_BODY`; the pasteboard is written once, host-only, sanitized, and never read; an unanswered message stays in memory and returns only to the chat field; sent-message recall stays in memory, records only queued messages, and only fills the chat field; Stop only drops the stream, per turn, with no cancel route; follow-up memory stays in process, bounded, forgotten on backend switch, and never reaches Harness; the chat shortcut is one Carbon `RegisterEventHotKey` registration, with no event tap, input monitor, or Accessibility request |
 | `tests/objections.rs` | SSRF baits rejected, CSRF injection shapes, session IDs shaped like paths, oversized bodies, token redaction in `Debug` |
 | `tests/lsof_argv.rs` | argv-only loopback `lsof`; Ollama and privileged ports skipped |
 | `tests/plist_contract.rs` | bundle identity key/value pairs, `LSUIElement` true (no Dock), ATS local networking true, macOS 13+ and Retina declarations |
